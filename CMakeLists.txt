@@ -579,6 +579,8 @@ if(DINGOSDK_BUILD_PLUGIN_TESTS)
     add_executable(dingosdk_plugin_tests Extension/Plugins/Test/plugin_tests.cpp)
     target_include_directories(dingosdk_plugin_tests PRIVATE "${PROJECT_SOURCE_DIR}")
     # (miniz: the tests pack the zips they hand the unpacker.)
+    # The camera offset's arithmetic (view_offset::moved and field_of_view), apart from the game's hooks.
+    target_sources(dingosdk_plugin_tests PRIVATE Extension/Rendering/view_offset_math.cpp)
     target_link_libraries(dingosdk_plugin_tests PRIVATE dingosdk_plugins dingosdk_miniz)
     # screen.shape's pure sizes (Extension/Rendering/picture_shape.h), without the windows they size.
     target_sources(dingosdk_plugin_tests PRIVATE Extension/Rendering/picture_shape_math.cpp)

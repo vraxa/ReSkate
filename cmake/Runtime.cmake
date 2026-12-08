@@ -186,6 +186,7 @@ add_library(dingosdk_runtime SHARED
     Extension/World/spatial_cull_ids.cpp
     Extension/Rendering/display_startup.cpp
     Extension/Rendering/replay_export.cpp
+    Extension/Rendering/view_offset_math.cpp
     Extension/Rendering/picture_shape_math.cpp
     Extension/Rendering/view_offset.cpp
     Extension/Rendering/picture_shape.cpp

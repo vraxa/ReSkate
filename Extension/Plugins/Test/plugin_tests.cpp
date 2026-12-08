@@ -11632,7 +11632,6 @@ void thunderstore_says_which_packages_run_plugins() {
         offline.record("Team-Offline_Pack", {ListingAnswer::Kind::failed, {}}, now + Listings::refresh_seconds * 2);
         check(!offline.verdict("Team-Offline_Pack", now + Listings::refresh_seconds * 2).runs,
               "and going offline later does not undo a refusal");
-        run(a_left_video_part_is_told_from_a_players_files);
     }
     check(listing_package("Owner-Name-1.2.3") == std::optional<std::string>("Owner-Name") && listing_package("Owner-Name") &&
               !listing_package("Owner-Name-latest") && !listing_package("Owner") && !listing_package("Own er-Name"),
@@ -11765,6 +11764,7 @@ int main() {
         run(plugins_make_lights);
         run(plugins_shape_the_picture);
         run(plugins_move_exported_videos);
+        run(a_left_video_part_is_told_from_a_players_files);
         run(a_plugins_windows_are_paced);
         run(world_shader_pictures_are_capped);
         run(picture_pixels_are_kept_and_paced);

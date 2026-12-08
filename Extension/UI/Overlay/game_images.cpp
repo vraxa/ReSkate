@@ -29,7 +29,8 @@ static_assert(ui::prompts.size() == picture_count - first_prompt);
 // The prompts are read at most this big (their squares are 108 pixels, the D-pads' 256; their visible parts smaller).
 constexpr std::uint32_t prompt_side = 128;
 // The customization menu's category icons (the pictures from first_icon on): its tabs', white on clear,
-// in the bundle with the rest of the core game assets, which is looked for among the game's TOCs.
+// in the bundle with the rest of the core game assets (all but one; see decode), which is looked for
+// among the game's TOCs.
 // (Pull request 269, the player's own item tabs.)
 constexpr std::string_view icon_bundle = "win32/levels/game/bam_levelroot/bam_coregameassets";
 constexpr std::uint32_t icon_side = 96;
@@ -107,14 +108,15 @@ frostbite::Image visible_part(frostbite::Image image) {
 
 Images decode() {
     Images result;
+    std::optional<vfs::GameTextures> textures;
     try {
-        vfs::GameTextures textures(xray::game_folder());
+        textures.emplace(xray::game_folder());
         for (std::size_t index = 0; index < first_icon; ++index) {
             const auto& source = sources[index];
             if (source.colours) {
                 for (const auto& place : ui::loading_board) {
                     try {
-                        result[index] = textures.read(place.toc, place.bundle, place.name, source.side);
+                        result[index] = textures->read(place.toc, place.bundle, place.name, source.side);
                         break;
                     } catch (const std::exception& error) {
                         logging::log(logging::Level::debug, logging::Channel::graphics, "The loading board is not in {}: {}.", place.bundle, error.what());
@@ -124,7 +126,7 @@ Images decode() {
                 continue;
             }
             try {
-                result[index] = cut(textures.read(source.texture->toc, source.texture->bundle, source.texture->name, source.side),
+                result[index] = cut(textures->read(source.texture->toc, source.texture->bundle, source.texture->name, source.side),
                                     source.texture->region, source.brightness);
             } catch (const std::exception& error) {
                 logging::log(logging::Level::warning, logging::Channel::graphics, "The game's picture {} is unavailable: {}.",
@@ -142,6 +144,16 @@ Images decode() {
         for (std::size_t i = 0; i < wanted.size(); ++i)
             for (const auto& texture : read.thumbnails)
                 if (texture.item == wanted[i] && texture.image.rgba.size() == std::size_t{icon_side} * icon_side * 4) result[first_icon + i] = texture.image;
+        // One of them is not there: the game keeps img_cas_decorator_vfxcosmetic_128_128_128 only in
+        // its configuration bundle, the one the scoring icons come from (seen in a listing of every
+        // bundle of build 20260929). Every start said "16 of 17 found" and that icon drew nothing.
+        for (std::size_t i = 0; i < wanted.size() && textures; ++i) {
+            if (result[first_icon + i]) continue;
+            try {
+                auto image = textures->read(ui::scoring_toc, ui::scoring_bundle, wanted[i], icon_side);
+                if (image.rgba.size() == std::size_t{icon_side} * icon_side * 4) result[first_icon + i] = std::move(image);
+            } catch (const std::exception&) {}   // (counted as not found just below)
+        }
         std::size_t found{};
         for (std::size_t index = first_icon; index < picture_count; ++index) found += result[index].has_value();
         if (found < wanted.size())
@@ -150,12 +162,12 @@ Images decode() {
         logging::log(logging::Level::warning, logging::Channel::graphics, "The menu's category icons are unavailable: {}.", error.what());
     }
     try {
-        vfs::GameTextures textures(xray::game_folder());
+        vfs::GameTextures prompt_textures(xray::game_folder());
         std::size_t missing{};
         for (std::size_t i = 0; i < ui::prompts.size(); ++i) {
             const auto& texture = ui::prompts[i];
             try {
-                result[first_prompt + i] = visible_part(textures.read(texture.toc, texture.bundle, texture.name, prompt_side));
+                result[first_prompt + i] = visible_part(prompt_textures.read(texture.toc, texture.bundle, texture.name, prompt_side));
             } catch (const std::exception& error) {
                 ++missing;
                 logging::log(logging::Level::debug, logging::Channel::graphics, "The game's picture {} is unavailable: {}.", texture.name, error.what());

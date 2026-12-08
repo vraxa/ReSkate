@@ -29,6 +29,7 @@ add_library(dingosdk_overlay STATIC
     Extension/UI/Overlay/skate_menu_addons.cpp
     Extension/UI/Overlay/plugins_page.cpp
     Extension/UI/Overlay/plugin_overlay.cpp
+    Extension/UI/Overlay/cover_notice.cpp
     Extension/UI/Overlay/scripted_pad.cpp
     Extension/UI/Overlay/game_images.cpp
     Extension/UI/Overlay/game_faces.cpp
@@ -40,6 +41,7 @@ add_library(dingosdk_overlay STATIC
     Extension/UI/Overlay/menu_map_pictures.cpp
     Extension/UI/Overlay/skate_menu_skater.cpp
     Extension/UI/Overlay/skate_menu_settings.cpp
+    Extension/UI/Overlay/skate_menu_shaders.cpp
     Extension/UI/Overlay/park_editor.cpp
     Extension/UI/Overlay/park_editor_actions.cpp
     Extension/UI/Overlay/park_editor_panels.cpp
@@ -66,6 +68,7 @@ add_library(dingosdk_overlay STATIC
     Extension/UI/Overlay/screen_shader.cpp
     Extension/UI/Overlay/plugin_shader_compile.cpp
     Extension/UI/Overlay/world_shader.cpp
+    Extension/UI/Overlay/shader_choices.cpp
     Extension/UI/Overlay/viewmodel.cpp
     Extension/UI/Overlay/viewmodel_model.cpp
 )

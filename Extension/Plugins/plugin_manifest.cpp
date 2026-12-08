@@ -36,7 +36,15 @@ namespace {
 // "world.raycast". "world.physics.reuse" needs "world.physics" too and lets create re-activate
 // a body this same VM instance parked, with identical capsules, mass and inertia, instead of
 // spending another of the process's native allocations; it grants no slot choice, mask, force or
-// other owner's body. A manifest's "resident" list and "variants" are the merge's
+// other owner's body. "world.physics.follow" needs "world.physics" and "skater.teleport" (a body can
+// take the skater anywhere it goes) and lets follow(body, attachment) carry the local skater with one
+// of its active bodies for 500 ms after each accepted call, offline only, and stop_follow end it. One
+// follow per process. A refused or ended follow names one reason: busy, not_ready, focus_lost,
+// menu_open, debug_control, teleporting, not_on_foot, body_unavailable or expired. not_ready covers no
+// level running or a level loading, a multiplayer session or lobby, a throwdown, competition stock
+// physics, another writer of the skater's motion and a menu state not yet known. The skater must be on
+// foot and not ragdolled: on the board or in a bail the answer is not_on_foot. It never parks or
+// releases a body. A manifest's "resident" list and "variants" are the merge's
 // (Engine/Vfs/mod_list.h ResidentAssets, Variants), not the plugin host's.
 // "input.lease" reserves one observed XInput source for bounded passive reads
 // and renewal. It neither captures/changes reports nor controls a native actor.
@@ -77,18 +85,26 @@ namespace {
 // "videos" moves the videos the game exports from its replay editor into a folder the player picks for the plugin
 // with Windows' folder picker (reskate.videos; Extension/Rendering/export_videos.h): the plugin names them by their
 // files' names alone, never has a path, and reads or writes no file of the player's.
-constexpr std::array<std::string_view, 76> permissions{
+constexpr std::array<std::string_view, 79> permissions{
     "console", "storage", "overlay", "menu", "ui.screen", "input", "input.lease", "input.capture", "input.write", "hud", "events.tricks", "events.skater",
     "skater.read", "skater.teleport", "skater.control", "skater.animation", "trainer", "camera",
-    "world.raycast", "world.vehicles", "world.physics", "world.physics.observe", "world.physics.reuse", "world.objects", "world.entities", "world.environment", "world.ai", "travel", "session.read",
+    "world.raycast", "world.vehicles", "world.physics", "world.physics.observe", "world.physics.reuse", "world.physics.follow", "world.objects", "world.entities", "world.environment", "world.ai", "travel", "session.read",
     "session.skaters", "session.nametags", "net.session", "net.http", "voice.control", "chat.read",
     "chat.send", "chat.local", "chat.commands", "server", "server.parks", "throwdowns", "replay", "music", "progression.read", "settings.read", "audio.ui", "audio", "outfit", "board", "mods.read",
     "events.physics", "game.speed", "files", "variants", "settings.write", "room", "capture", "effects", "events.physics.geometry", "viewmodel", "strings", "outfit.stand_ins",
     "objects.physics", "marker.read", "ui.models", "hud.score", "effects.game", "screen.shader", "world.shader", "world.sets", "skater.copy",
-    "files.folders", "world.lights", "screen.shape", "videos", "replay.write"};
+    "files.folders", "music.listen", "game.listen", "world.lights", "screen.shape", "videos", "replay.write"};
 // "files.folders" reads and writes files in folders beside the game that the manifest's "folders" names
 // (reskate.files with "<folder>:<path>"): for files a player keeps, shares or brings from another tool,
 // where a data folder under Mods would hide them. Never one of the game's or ReSkate's own folders.
+// "music.listen" reads the music as the game plays it (the station's, else the game's own songs), analysed
+// (reskate.music.levels, spectrum, beat and samples, and the beat and onset events; Extension/Music/music_listen.h):
+// its loudness, spectrum and beat, and a short snapshot of its wave, never enough of the sound to keep the song.
+// Apart from "music" (which song, and its controls), so a player sees which plugins analyse their music.
+// "game.listen" reads all of the game's sound as it is played, other players' voice chat included, analysed
+// (reskate.audio.levels, spectrum and beat, and the audio_beat and audio_onset events;
+// Extension/Music/game_listen_runtime.h): its loudness, a spectrum of no more than 16 bands, and its beat and
+// onsets. Never the sound itself, as voice chat is in it.
 }
 
 bool granted_folder_name(std::string_view name) noexcept {
@@ -201,6 +217,10 @@ Manifest parse_manifest(std::string_view text) {
         throw std::runtime_error("events.physics.geometry also needs the events.physics permission");
     if (result.permissions.contains("world.physics.reuse") && !result.permissions.contains("world.physics"))
         throw std::runtime_error("world.physics.reuse also needs the world.physics permission");
+    if (result.permissions.contains("world.physics.follow") && !result.permissions.contains("world.physics"))
+        throw std::runtime_error("world.physics.follow also needs the world.physics permission");
+    if (result.permissions.contains("world.physics.follow") && !result.permissions.contains("skater.teleport"))
+        throw std::runtime_error("world.physics.follow also needs the skater.teleport permission");
     if (result.permissions.contains("effects.game") && !result.permissions.contains("effects"))
         throw std::runtime_error("effects.game also needs the effects permission");
     if (result.permissions.contains("replay.write") && !result.permissions.contains("replay"))

@@ -10,13 +10,17 @@
 
 #include <miniz.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
+#include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -627,6 +631,53 @@ int main() {
               "The game's shader cache is ReSkate's own, under Game/Skate");
     }
 
+    // An antivirus opens the files of a fresh unpack to scan them, and Windows will not rename a folder
+    // while a file in it is open: the install's last move waits a scan out instead of failing.
+    {
+        const auto scanned_mods = root / L"scanned" / L"Mods";
+        const auto staged = scanned_mods / L".reskate-install" / L"Scanned Mod" / L"layout.toc";
+        // Opens the unpacked file once the unpack is done, as a scan does, and lets it go `release_ms`
+        // later (or only once the install has given up, when that is negative). The install reports
+        // 1.0 just before its last move; if it ever stops doing so, the held_* checks below fail.
+        const auto install_scanned = [&](const fs::path& source, bool replace, int release_ms) {
+            HANDLE held = INVALID_HANDLE_VALUE;
+            std::thread scan;
+            std::atomic<bool> cancel{};
+            const auto failure = error_of([&] {
+                launcher_mods::install(scanned_mods, source, replace, [&](float fraction) {
+                    if (fraction < 1.f || held != INVALID_HANDLE_VALUE) return;
+                    held = CreateFileW(staged.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+                    if (held != INVALID_HANDLE_VALUE && release_ms >= 0)
+                        scan = std::thread([held, release_ms] { Sleep(static_cast<DWORD>(release_ms)); CloseHandle(held); });
+                }, cancel);
+            });
+            if (scan.joinable()) scan.join();
+            else if (held != INVALID_HANDLE_VALUE) CloseHandle(held);
+            return std::pair(held != INVALID_HANDLE_VALUE, failure);
+        };
+        make_zip(sources / L"scanned-v1.zip", {{"Scanned Mod/layout.toc", "v1"}});
+        make_zip(sources / L"scanned-v2.zip", {{"Scanned Mod/layout.toc", "v2"}});
+        make_zip(sources / L"scanned-v3.zip", {{"Scanned Mod/layout.toc", "v3"}});
+        const auto [held_new, new_failure] = install_scanned(sources / L"scanned-v1.zip", false, 300);
+        if (!new_failure.empty()) std::cerr << "  (" << new_failure << ")\n";
+        check(held_new && new_failure.empty() && read(scanned_mods / L"Scanned Mod" / L"layout.toc") == "v1" &&
+                  !fs::exists(scanned_mods / L".reskate-install"),
+              "A new mod goes in once the scan of its unpacked files is over");
+        const auto [held_update, update_failure] = install_scanned(sources / L"scanned-v2.zip", true, 300);
+        if (!update_failure.empty()) std::cerr << "  (" << update_failure << ")\n";
+        check(held_update && update_failure.empty() && read(scanned_mods / L"Scanned Mod" / L"layout.toc") == "v2" &&
+                  !fs::exists(scanned_mods / L".reskate-install"),
+              "An update goes in once the scan of its unpacked files is over");
+        install(scanned_mods, sources / L"scanned-v2.zip", true);
+        const auto [held_stuck, stuck_failure] = install_scanned(sources / L"scanned-v3.zip", true, -1);
+        check(held_stuck && stuck_failure.find("Could not move the mod into the Mods folder") != std::string::npos &&
+                  read(scanned_mods / L"Scanned Mod" / L"layout.toc") == "v2",
+              "A file that stays open still fails the install, and the installed copy stays as it was");
+        check(install(scanned_mods, sources / L"scanned-v3.zip", true) == "Scanned Mod" &&
+                  read(scanned_mods / L"Scanned Mod" / L"layout.toc") == "v3" && !fs::exists(scanned_mods / L".reskate-install"),
+              "Once nothing holds it, the same update goes in and nothing is left behind");
+    }
+
     // Changes the game cannot make while it holds a mod's files: they wait for the next start.
     {
         const auto waiting_mods = root / L"waiting" / L"Mods";
@@ -668,6 +719,153 @@ int main() {
         fs::remove_all(waiting_mods / L"Held Mod");
         launcher_mods::apply_pending(waiting_mods);
         check(!fs::exists(waiting_mods / launcher_mods::pending_folder), "pending: uninstalls of mods already gone are dropped");
+    }
+
+    // Folders in Mods holding a mod the game passes by without a word, and the way out the Mods page offers.
+    {
+        const auto skip_game = root / L"skip-game";
+        const auto skip_mods = launcher_mods::mods_root(skip_game);
+        const std::wstring long_name(70, L'L');
+        write(skip_mods / L"Fine Mod" / L"layout.toc", "toc");
+        write(skip_mods / L"Owner-Pack-1.2.3 (1)" / L"layout.toc", "toc");      // Explorer's Extract All of a zip saved twice
+        write(skip_mods / L"Caf\x00e9 Park" / L"reskate-levels.json", "{}");
+        write(skip_mods / long_name / L"layout.toc", "toc");
+        write(skip_mods / L"Nested" / L"Nested" / L"layout.toc", "toc");      // unpacked into a folder of its own
+        write(skip_mods / L"Nested" / L"Nested" / L"Win32" / L"a.sb", "bundle");
+        write(skip_mods / L"Kept" / L"Kept" / L"layout.toc", "toc");
+        write(skip_mods / L"Kept" / L"__MACOSX" / L"._layout.toc", "junk");
+        write(skip_mods / L"Holder" / L"Packs" / L"Inner Mod" / L"reskate-plugin.json", "{}");
+        write(skip_mods / L"Holder" / L"notes" / L"todo.txt", "keep");
+        write(skip_mods / L"Thunder (2)" / L"manifest.json", R"({"name":"Thunder"})");
+        write(skip_mods / L"Thunder (2)" / L"icon.png", "package icon");
+        write(skip_mods / L"Thunder (2)" / L"Thunder" / L"layout.toc", "toc");
+        write(skip_mods / L"Thunder (2)" / L"Thunder" / L"icon.png", "own icon");
+        write(skip_mods / L"Dup" / L"layout.toc", "toc");
+        write(skip_mods / L"Dup-1.0.0 (1)" / L"layout.toc", "toc");
+        write(skip_mods / L"Tool Data" / L"cache" / L"state.bin", "data");     // a tool's saved data: no mod
+        write(skip_mods / L"Odd & Empty" / L"readme.txt", "no mod");
+        write(skip_mods / L".reskate-other" / L"Inner" / L"layout.toc", "toc");   // ReSkate's own
+        write(skip_mods / L"Deep" / L"a" / L"b" / L"c" / L"Mod" / L"layout.toc", "toc");   // further in than looked
+        // A Thunderstore zip unpacked whole under a name the game takes: listed, as its top holds files,
+        // but nothing there for the game to load.
+        write(skip_mods / L"Team-Map" / L"manifest.json", R"({"name":"Map","version_number":"1.0.0"})");
+        write(skip_mods / L"Team-Map" / L"icon.png", "package icon");
+        write(skip_mods / L"Team-Map" / L"Team-Map" / L"layout.toc", "toc");
+        write(skip_mods / L"Pack Only" / L"manifest.json", R"({"name":"Pack","dependencies":["Team-Map-1.0.0"]})");   // a mod pack
+        // Second copies whose manifest.json says which is newer, and one carried at the package's top.
+        write(skip_mods / L"Ver" / L"layout.toc", "toc");
+        write(skip_mods / L"Ver" / L"manifest.json", R"({"name":"Ver","version_number":"1.0.0"})");
+        write(skip_mods / L"Ver-2.0.0 (1)" / L"layout.toc", "toc v2");
+        write(skip_mods / L"Ver-2.0.0 (1)" / L"manifest.json", R"({"name":"Ver","version_number":"2.0.0"})");
+        write(skip_mods / L"Old" / L"layout.toc", "toc");
+        write(skip_mods / L"Old" / L"manifest.json", R"({"name":"Old","version_number":"1.10.0"})");
+        write(skip_mods / L"Old-1.9.0 (1)" / L"layout.toc", "toc");
+        write(skip_mods / L"Old-1.9.0 (1)" / L"manifest.json", R"({"name":"Old","version_number":"1.9.0"})");
+        write(skip_mods / L"Nest" / L"layout.toc", "toc");
+        write(skip_mods / L"Nest" / L"manifest.json", R"({"name":"Nest","version_number":"2.5.0"})");
+        write(skip_mods / L"Nest-3.0.0" / L"manifest.json", R"({"name":"Nest","version_number":"3.0.0"})");
+        write(skip_mods / L"Nest-3.0.0" / L"Nest" / L"layout.toc", "toc");
+        write(skip_mods / L"Nest-3.0.0" / L"Nest" / L"manifest.json", R"({"name":"Nest","version_number":"0.0.1"})");
+
+        const auto listed = mods::scan_mods(skip_game);
+        check(std::any_of(listed.entries.begin(), listed.entries.end(), [](const mods::ModEntry& entry) { return entry.mod.name == "Team-Map"; }),
+              "skipped: a package unpacked whole under a name the game takes is in its list");
+        const auto skipped = launcher_mods::skipped_folders(listed);
+        std::map<std::string, launcher_mods::SkippedFolder> by_folder;
+        for (const auto& folder : skipped) by_folder[folder.folder] = folder;
+        const std::string cafe = "Caf\xc3\xa9 Park", long_folder(70, 'L');
+        check(skipped.size() == 12, "skipped: each folder holding a mod the game does not load is named, and only those");
+        check(!by_folder.contains("Fine Mod") && !by_folder.contains("Dup") && !by_folder.contains("Tool Data") &&
+                  !by_folder.contains("Odd & Empty") && !by_folder.contains(".reskate-other") && !by_folder.contains("Deep") &&
+                  !by_folder.contains("Pack Only") && !by_folder.contains("Ver") && !by_folder.contains("Nest"),
+              "skipped: mods that load, folders with no mod in them and ReSkate's own are left out");
+        check(skipped.empty() || skipped.front().folder == cafe, "skipped: listed by folder name");
+        const auto reason = [&](const std::string& folder, std::string_view says) {
+            const auto found = by_folder.find(folder);
+            return found != by_folder.end() && found->second.reason.find(says) != std::string::npos;
+        };
+        const auto name = [&](const std::string& folder) {
+            const auto found = by_folder.find(folder);
+            return found == by_folder.end() ? std::string("(not listed)") : found->second.name;
+        };
+        check(reason("Owner-Pack-1.2.3 (1)", "has \"(\"") && name("Owner-Pack-1.2.3 (1)") == "Owner-Pack",
+              "skipped: a twice-saved zip's folder says which character, and goes in under the mod's own name");
+        check(reason(cafe, "has \"\xc3\xa9\"") && name(cafe) == "Caf__ Park", "skipped: an accent is named whole");
+        check(reason(long_folder, "70 characters") && name(long_folder) == std::string(64, 'L'), "skipped: a name too long says how long");
+        check(reason("Nested", "further in, at Nested/Nested") && name("Nested") == "Nested", "skipped: a mod one folder in");
+        check(reason("Holder", "at Holder/Packs/Inner Mod") && name("Holder") == "Inner Mod", "skipped: a mod two folders in");
+        check(by_folder.contains("Dup-1.0.0 (1)") && by_folder["Dup-1.0.0 (1)"].copy && name("Dup-1.0.0 (1)") == "Dup" &&
+                  !by_folder["Nested"].copy && !by_folder["Owner-Pack-1.2.3 (1)"].copy,
+              "skipped: a second copy of an installed mod is told apart");
+        check(reason("Team-Map", "further in, at Team-Map/Team-Map") && name("Team-Map") == "Team-Map" && !by_folder["Team-Map"].copy,
+              "skipped: a listed folder with nothing at its top to load and its mod one folder in");
+        const auto versions = [&](const std::string& folder, std::string_view version, std::string_view installed, bool newer) {
+            const auto found = by_folder.find(folder);
+            return found != by_folder.end() && found->second.copy && found->second.version == version &&
+                   found->second.installed_version == installed && found->second.newer == newer;
+        };
+        check(versions("Ver-2.0.0 (1)", "2.0.0", "1.0.0", true), "skipped: a second copy with a newer version says so");
+        check(versions("Old-1.9.0 (1)", "1.9.0", "1.10.0", false), "skipped: a second copy with an older version is not newer");
+        check(versions("Nest-3.0.0", "3.0.0", "2.5.0", true), "skipped: a package's manifest.json at its top gives the copy's version");
+        check(versions("Dup-1.0.0 (1)", "", "", false), "skipped: copies without a manifest.json are not compared");
+
+        const auto fix = [&](const std::string& folder) {
+            try { return launcher_mods::fix_skipped(skip_mods, folder); } catch (const std::exception& failure) { return std::string("error: ") + failure.what(); }
+        };
+        check(error_of([&] { launcher_mods::replace_with_skipped(skip_mods, "Nested"); }).find("No other copy") != std::string::npos &&
+                  fs::exists(skip_mods / L"Nested" / L"Nested" / L"layout.toc"),
+              "replace: only a second copy replaces anything, and a folder that is none is left as it was");
+        check(fix("Team-Map") == "Team-Map" && read(skip_mods / L"Team-Map" / L"layout.toc") == "toc" &&
+                  read(skip_mods / L"Team-Map" / L"icon.png") == "package icon" && fs::exists(skip_mods / L"Team-Map" / L"manifest.json") &&
+                  !fs::exists(skip_mods / L"Team-Map" / L"Team-Map") && !fs::exists(skip_mods / L"Team-Map (rest)"),
+              "fix: a listed folder's mod one folder in moves up, with the package's files at the top");
+        check(fix("Owner-Pack-1.2.3 (1)") == "Owner-Pack" && read(skip_mods / L"Owner-Pack" / L"layout.toc") == "toc" &&
+                  !fs::exists(skip_mods / L"Owner-Pack-1.2.3 (1)"),
+              "fix: a folder with a name the game does not take is renamed");
+        check(fix(cafe) == "Caf__ Park" && fix(long_folder) == std::string(64, 'L'), "fix: accented and long names are renamed");
+        check(fix("Nested") == "Nested" && read(skip_mods / L"Nested" / L"layout.toc") == "toc" &&
+                  read(skip_mods / L"Nested" / L"Win32" / L"a.sb") == "bundle" && !fs::exists(skip_mods / L"Nested" / L"Nested") &&
+                  !fs::exists(skip_mods / L"Nested (rest)"),
+              "fix: a mod in a folder of its own name moves up, and the empty folder it was in goes");
+        check(fix("Kept") == "Kept" && read(skip_mods / L"Kept" / L"layout.toc") == "toc" &&
+                  read(skip_mods / L"Kept (rest)" / L"__MACOSX" / L"._layout.toc") == "junk",
+              "fix: what else the folder held stays, set aside");
+        check(fix("Holder") == "Inner Mod" && fs::exists(skip_mods / L"Inner Mod" / L"reskate-plugin.json") &&
+                  read(skip_mods / L"Holder" / L"notes" / L"todo.txt") == "keep" && !fs::exists(skip_mods / L"Holder" / L"Packs" / L"Inner Mod"),
+              "fix: a mod further in moves out, and the folder it was in keeps the rest");
+        check(fix("Thunder (2)") == "Thunder" && read(skip_mods / L"Thunder" / L"icon.png") == "package icon" &&
+                  fs::exists(skip_mods / L"Thunder" / L"manifest.json") && !fs::exists(skip_mods / L"Thunder (2)"),
+              "fix: Thunderstore's package files at the top go in with the mod, as an install takes them");
+        bool copy = false;
+        try { launcher_mods::fix_skipped(skip_mods, "Dup-1.0.0 (1)"); } catch (const launcher_mods::AlreadyInstalled& existing) {
+            copy = existing.name == "Dup";
+        }
+        check(copy && read(skip_mods / L"Dup-1.0.0 (1)" / L"layout.toc") == "toc", "fix: a second copy is refused and left as it was");
+        check(fix("Ver-2.0.0 (1)").starts_with("error") && read(skip_mods / L"Ver" / L"layout.toc") == "toc" &&
+                  read(skip_mods / L"Ver-2.0.0 (1)" / L"layout.toc") == "toc v2",
+              "fix: a newer second copy is refused too, both copies left as they were (Replace is its way in)");
+        check(fix("Fine Mod").find("loads already") != std::string::npos, "fix: a mod that loads is not moved");
+        check(fix("Tool Data").starts_with("error") && read(skip_mods / L"Tool Data" / L"cache" / L"state.bin") == "data",
+              "fix: a folder holding no mod is not touched");
+        check(fix("../elsewhere").starts_with("error") && fix(".reskate-other").starts_with("error"),
+              "fix: only folders of the Mods folder, never ReSkate's own");
+        check(!error_of([&] { launcher_mods::remove_skipped(skip_mods, "Fine Mod"); }).empty() &&
+                  !error_of([&] { launcher_mods::remove_skipped(skip_mods, "..\\elsewhere"); }).empty() &&
+                  fs::exists(skip_mods / L"Fine Mod" / L"layout.toc"),
+              "remove: a mod that loads, or anything outside the Mods folder, is refused (the Recycle Bin is not tried here)");
+
+        const auto after = mods::scan_mods(skip_game);
+        const auto left = launcher_mods::skipped_folders(after);
+        check(left.size() == 4 && std::all_of(left.begin(), left.end(), [](const launcher_mods::SkippedFolder& folder) { return folder.copy; }),
+              "skipped: once fixed, only the second copies are left");
+        std::set<std::string> loading;
+        for (const auto& entry : after.entries)
+            if (entry.mod.provides_layout || entry.mod.provides_levels || !entry.mod.park_maps.empty() ||
+                fs::exists(entry.mod.directory / mods::plugin_manifest_file))
+                loading.insert(entry.mod.name);
+        for (const auto* folder : {"Owner-Pack", "Caf__ Park", "Nested", "Kept", "Inner Mod", "Thunder", "Team-Map"})
+            check(loading.contains(folder), "fix: the moved mods are in the game's list");
+        check(loading.contains(std::string(64, 'L')), "fix: the shortened name is in the game's list");
     }
 
     std::error_code ignored;
